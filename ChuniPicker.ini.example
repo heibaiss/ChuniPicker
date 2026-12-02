@@ -1,0 +1,12 @@
+[ChuniPicker]
+; HTTP server port (1-65535, default: 18080)
+port=18080
+
+; Optional LAN IP override (leave empty for automatic detection)
+ip=
+
+; Startup delay in milliseconds before starting the HTTP server (default: 2500)
+boot_delay_ms=2500
+
+; Default web UI style: flat | arcade (default: flat)
+ui_style=flat

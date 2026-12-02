@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ChuniPicker</title>
+  <script>try{var s=document.documentElement.dataset.serverStyle;if(s){localStorage.setItem("chunipicker_ui_style",s);}else if(localStorage.getItem("chunipicker_ui_style")==="arcade"){document.documentElement.dataset.uiStyle="arcade";}}catch(_){}</script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="mate-backdrop" id="mate-backdrop" aria-hidden="true">
+    <canvas class="mate-bg-canvas" id="mate-bg-canvas"></canvas>
+  </div>
+
+  <header class="arcade-header" id="arcade-header">
+    <div class="arcade-header-inner">
+      <div class="brand-bar">
+        <div class="brand-left">
+          <div class="mate-logo-wrap">
+            <img class="mate-logo" src="/api/asset/logo-mate.png?v=2" alt="CHUNITHM MATE" width="112" height="76">
+          </div>
+          <div class="brand-meta">
+            <h1 class="brand-heading">ChuniPicker</h1>
+            <span class="brand-sub" id="catalog-summary">正在读取曲库...</span>
+          </div>
+        </div>
+
+        <div class="status-actions">
+          <button id="toggle-style-btn" class="btn-style-toggle" type="button" aria-pressed="false" aria-label="切换风格（当前：扁平化）" title="切换到街机">
+            <svg class="icon-style-arcade" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>
+            </svg>
+            <svg class="icon-style-flat" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+              <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+            </svg>
+          </button>
+          <a class="btn-qr" href="/qr" title="打开二维码页面">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
+              <rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h3v1h-3zM20 14h1v3h-1z"/>
+            </svg>
+            <span>二维码</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="search-bar-row">
+        <div class="search-wrap">
+          <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input
+            id="search-input"
+            class="search-input"
+            type="text"
+            inputmode="search"
+            enterkeyhint="search"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="模糊搜索：曲名·曲师·别名·歌曲ID·罗马音..."
+            aria-label="搜索曲目"
+          >
+          <button id="clear-search-btn" class="clear-search-btn" type="button" aria-label="清空搜索" hidden>✕</button>
+        </div>
+      </div>
+    </div>
+    <div class="header-accent-bar" aria-hidden="true"></div>
+  </header>
+
+  <main class="stage-container">
+    <section class="arcade-console" aria-label="曲目筛选控制台">
+      <div class="console-block">
+        <div class="console-header">
+          <span class="console-tag">CATEGORY</span>
+          <span class="console-title">分类筛选</span>
+        </div>
+        <div class="genre-tabs" id="category-pills" role="group" aria-label="分类筛选"></div>
+      </div>
+
+      <div class="console-block">
+        <div class="console-header">
+          <div class="console-header-left">
+            <span class="console-tag ver-tag-chip">VERSION</span>
+            <span class="ver-selected-badge" id="ver-selected-badge" hidden></span>
+          </div>
+          <button type="button" class="btn-console-ghost" id="toggle-versions-btn" aria-expanded="true" aria-controls="version-pills">收回</button>
+        </div>
+        <div class="version-grid" id="version-pills" role="group" aria-label="发布版本筛选"></div>
+      </div>
+
+      <div class="console-toolbar">
+        <div class="toolbar-left">
+          <button type="button" class="pill pill-we" id="we-toggle" aria-pressed="false" aria-label="WORLD'S END" title="WORLD'S END">
+            <span class="we-rainbow-dot" aria-hidden="true"></span>
+            <span class="we-label">WORLD'S END</span>
+          </button>
+          <label for="sort-select" class="visually-hidden">排序方式</label>
+          <select id="sort-select" name="sort" class="arcade-select" aria-label="排序方式">
+            <button><selectedcontent></selectedcontent></button>
+            <option value="default">默认排序</option>
+            <option value="const-desc">定数从高到低</option>
+            <option value="const-asc">定数从低到高</option>
+            <option value="title-asc">曲名 A-Z</option>
+            <option value="ver-desc">最新版本优先</option>
+          </select>
+          <button type="button" class="btn-console-ghost" id="reset-filters-btn">重置筛选</button>
+        </div>
+        <div class="toolbar-right">
+          <span class="result-count" id="result-count">0 首曲目</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="song-list" class="song-grid" aria-label="曲目列表"></section>
+
+    <div id="empty-state" class="empty-state" hidden>
+      没有找到符合当前条件的曲目，请尝试更换关键词或点击“重置筛选”。
+    </div>
+  </main>
+
+  <div class="ground-slider-bar" aria-hidden="true">
+    <div class="ground-slider-leds"></div>
+  </div>
+
+  <div id="toast-region" class="toast-region" role="region" aria-label="点歌状态通知"></div>
+  <p class="visually-hidden">点歌状态播报</p>
+  <div id="aria-live-fallback" class="visually-hidden" aria-live="polite"></div>
+
+  <script src="/backdrop.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

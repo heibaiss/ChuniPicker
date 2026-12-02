@@ -1,0 +1,18 @@
+[package]
+name = "chuni_picker"
+version = "0.3.0"
+edition = "2021"
+
+[lib]
+name = "chuni_picker"
+crate-type = ["cdylib"]
+
+[dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

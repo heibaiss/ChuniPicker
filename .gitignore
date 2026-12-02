@@ -1,0 +1,12 @@
+/target/
+/dist/
+*.dll
+*.pdb
+*.exp
+*.lib
+ChuniPicker.ini
+chuni_jukebox.ini
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

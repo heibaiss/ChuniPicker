@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>二维码 - ChuniPicker</title>
+  <script>try{var s=document.documentElement.dataset.serverStyle;if(s){localStorage.setItem("chunipicker_ui_style",s);}else if(localStorage.getItem("chunipicker_ui_style")==="arcade"){document.documentElement.dataset.uiStyle="arcade";}}catch(_){}</script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="qr-body">
+  <div class="mate-backdrop" id="mate-backdrop" aria-hidden="true">
+    <canvas class="mate-bg-canvas" id="mate-bg-canvas"></canvas>
+  </div>
+
+  <main class="qr-page">
+    <section class="qr-card" aria-label="二维码">
+      <div class="qr-card-band" aria-hidden="true"></div>
+      <div class="qr-logo-header">
+        <img class="mate-logo" src="/api/asset/logo-mate.png?v=2" alt="CHUNITHM MATE" width="128" height="86">
+        <h1>ChuniPicker 二维码</h1>
+      </div>
+
+      <p class="qr-desc">
+        手机连接与机台电脑相同的局域网 Wi-Fi，扫描下方二维码即可打开 ChuniPicker 网页端，点击曲目“PLAY”将在游戏选歌画面自动跳转。
+      </p>
+
+      <div class="qr-frame-outer">
+        <div class="qr-frame">
+          <img id="qr-img" src="/api/qr.svg" alt="ChuniPicker 网页二维码" width="248" height="248">
+        </div>
+      </div>
+
+      <div id="qr-url" class="qr-url">正在获取局域网地址...</div>
+
+      <div id="ip-switcher" class="ip-switcher" aria-label="切换网卡地址"></div>
+
+      <div class="qr-actions">
+        <a class="btn-flat-go btn-link" href="/">进入选歌台</a>
+        <button id="copy-url-btn" class="btn-console-ghost" type="button">复制地址</button>
+      </div>
+
+      <div id="recent-box" class="recent-box" hidden>
+        <div class="recent-title">最近点歌记录</div>
+        <ul id="recent-list" class="recent-list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="/backdrop.js"></script>
+  <script>
+    (() => {
+      const qrImg = document.getElementById("qr-img");
+      const qrUrl = document.getElementById("qr-url");
+      const ipSwitcher = document.getElementById("ip-switcher");
+      const copyBtn = document.getElementById("copy-url-btn");
+      const recentBox = document.getElementById("recent-box");
+      const recentList = document.getElementById("recent-list");
+      let currentUrl = "";
+
+      function setTargetUrl(url) {
+        currentUrl = url;
+        qrUrl.textContent = url;
+        qrImg.src = "/api/qr.svg?url=" + encodeURIComponent(url);
+        for (const b of ipSwitcher.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", b.dataset.url === url ? "true" : "false");
+        }
+      }
+
+      fetch("/api/info")
+        .then((r) => r.json())
+        .then((info) => {
+          const urls = info.urls || [info.primary_url];
+          ipSwitcher.innerHTML = "";
+          if (urls.length > 1) {
+            for (const u of urls) {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "btn-console-ghost ip-pill";
+              btn.dataset.url = u;
+              btn.textContent = u.replace(/^https?:\/\//, "").replace(/\/$/, "");
+              btn.addEventListener("click", () => setTargetUrl(u));
+              ipSwitcher.appendChild(btn);
+            }
+          }
+          setTargetUrl(info.primary_url || urls[0]);
+        });
+
+      copyBtn.addEventListener("click", async () => {
+        if (!currentUrl) return;
+        try {
+          await navigator.clipboard.writeText(currentUrl);
+          copyBtn.textContent = "已复制";
+          setTimeout(() => (copyBtn.textContent = "复制地址"), 1500);
+        } catch (_) {}
+      });
+
+      async function poll() {
+        try {
+          const r = await fetch("/api/status", { cache: "no-store" });
+          const st = await r.json();
+          if (st.history && st.history.length) {
+            recentBox.hidden = false;
+            recentList.innerHTML = "";
+            for (const h of st.history.slice(0, 6)) {
+              const li = document.createElement("li");
+              li.textContent = `[${h.ts}] #${h.music_id} ${h.title} — ${h.ok ? "已跳转" : h.message}`;
+              recentList.appendChild(li);
+            }
+          }
+        } catch (_) {}
+      }
+
+      poll();
+      setInterval(poll, 1800);
+    })();
+  </script>
+</body>
+</html>
