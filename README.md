@@ -10,16 +10,14 @@
 - **扫码即用**：内置 `/qr` 二维码页面与控制台二维码打印，自动探测局域网 IPv4 地址
 - **本地资产即时渲染**：直接从用户本地游戏目录读取 `Music.xml`、曲封 DDS、UI 贴图与 Surfride（`.srd`）背景动画并按需转发到网页端
 
-## AppleChu 兼容说明（`mods/` 自动加载）
+## 安装方式
 
-本 DLL 原生实现 **ChuMod ABI v4** 与 **Dual-Mode 双模式加载**，同时兼容：
-
-- **AppleChu Mod Loader（推荐）**：直接将 `ChuniPicker.dll` 放入游戏 `bin\mods\ChuniPicker.dll` 即可由 AppleChu 自动加载，无需修改 `start.bat` 注入命令，并支持 `mods\config\ChuniPicker.toml`（`[ChuniPicker]` 段，与 `ChuniPicker.ini` 字段一致）、`mods\log\ChuniPicker.log` 日志输出以及 `mods\reload.flag` 热重载。
-- **传统 segatools 注入**：继续兼容 `inject_x86.exe -k ChuniPicker.dll chusanApp.exe`。
+- **AppleChu（推荐）**：将 `ChuniPicker.dll` 放入 `bin\mods\` 目录即可自动加载，无需修改 `start.bat`；支持 AppleChu 的配置（`mods\config\ChuniPicker.toml`）、日志与热重载。
+- **传统注入**：继续支持通过 `inject_x86.exe -k ChuniPicker.dll chusanApp.exe` 加载。
 
 ## 配置说明
 
-将 `ChuniPicker.ini.example` 复制为 `ChuniPicker.ini` 并放置于 `ChuniPicker.dll` 同目录（均保留默认即可）：
+将 `ChuniPicker.ini.example` 复制为 `ChuniPicker.ini` 并放置于 `ChuniPicker.dll` 同目录（AppleChu 用户也可将相同字段写入 `mods\config\ChuniPicker.toml` 的 `[ChuniPicker]` 段中，均保留默认即可）：
 
 ```ini
 [ChuniPicker]
