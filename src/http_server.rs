@@ -151,19 +151,29 @@ fn append_history_json(rt: &JukeboxRuntime, out: &mut String) {
 }
 
 fn handle_aliases(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
-    let custom_path = rt.cfg.exe_dir.join("aliases.json");
-    if let Ok(bytes) = fs::read(&custom_path) {
-        if !bytes.is_empty() && bytes.len() < 2 * 1024 * 1024 {
-            send_response_ex(
-                s,
-                200,
-                "OK",
-                "application/json; charset=utf-8",
-                &bytes,
-                "no-cache",
-                head_only,
-            );
-            return;
+    let alias_candidates = [
+        rt.cfg.dll_dir.join("aliases.json"),
+        rt.cfg
+            .game_dir
+            .join("mods")
+            .join("config")
+            .join("aliases.json"),
+        rt.cfg.game_dir.join("aliases.json"),
+    ];
+    for custom_path in alias_candidates {
+        if let Ok(bytes) = fs::read(&custom_path) {
+            if !bytes.is_empty() && bytes.len() < 2 * 1024 * 1024 {
+                send_response_ex(
+                    s,
+                    200,
+                    "OK",
+                    "application/json; charset=utf-8",
+                    &bytes,
+                    "no-cache",
+                    head_only,
+                );
+                return;
+            }
         }
     }
     send_response_ex(
@@ -232,7 +242,14 @@ fn handle_info(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
     } else {
         "flat"
     };
-    let _ = write!(jb, "],\"ui_style\":\"{}\"}}", ui_style);
+    let hook_ok = if crate::hook::is_hook_installed() {
+        "true"
+    } else {
+        "false"
+    };
+    let _ = write!(jb, "],\"ui_style\":\"{}\",\"hook_installed\":{},\"loader\":", ui_style, hook_ok);
+    push_json_str(&mut jb, rt.cfg.loader_name);
+    jb.push('}');
     send_response_ex(
         s,
         200,
@@ -318,13 +335,24 @@ fn handle_status(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
     let cur_tab = rt.cur_cat_tab.load(Ordering::Relaxed);
     let cur_idx = rt.cur_music_idx.load(Ordering::Relaxed);
 
+    let hook_ok = if crate::hook::is_hook_installed() {
+        "true"
+    } else {
+        "false"
+    };
     let mut jb = String::with_capacity(1024);
     let _ = write!(
         jb,
-        "{{\"game_running\":true,\"in_select\":{},\"play_select_state\":{},\
+        "{{\"game_running\":true,\"in_select\":{},\"hook_installed\":{},\"loader\":",
+        if in_sel { "true" } else { "false" },
+        hook_ok
+    );
+    push_json_str(&mut jb, rt.cfg.loader_name);
+    let _ = write!(
+        jb,
+        ",\"play_select_state\":{},\
          \"impl_state\":{},\"cur_music_id\":{},\"cur_diff\":{},\
          \"cur_cat_tab\":{},\"cur_music_idx\":{},\"cur_song\":",
-        if in_sel { "true" } else { "false" },
         ps_st,
         im_st,
         cur_mid,
@@ -417,9 +445,10 @@ fn handle_request_jump(s: SOCKET, rt: &JukeboxRuntime, body: &str) {
             if seq == 0 {
                 seq = rt.req_seq.fetch_add(1, Ordering::AcqRel) + 1;
             }
-            if rt.ack_event != 0 {
+            let ev = rt.ack_event.load(Ordering::Acquire);
+            if ev != 0 {
                 unsafe {
-                    WaitForSingleObject(rt.ack_event as HANDLE, 1000);
+                    WaitForSingleObject(ev as HANDLE, 1000);
                 }
             }
             if rt.ack_seq.load(Ordering::Acquire) == seq {
@@ -518,7 +547,7 @@ fn handle_ui_asset(s: SOCKET, rt: &JukeboxRuntime, raw_key: &str, head_only: boo
         return;
     }
 
-    if let Some(png) = load_ui_asset_png(&rt.cfg.exe_dir, key) {
+    if let Some(png) = load_ui_asset_png(&rt.cfg.game_dir, key) {
         let arc = Arc::new(png);
         if arc.len() <= MAX_ASSET_CACHE_BYTES {
             if let Ok(mut guard) = rt.shared.lock() {
@@ -552,7 +581,7 @@ fn handle_raw_dds(s: SOCKET, rt: &JukeboxRuntime, raw_key: &str, head_only: bool
         return;
     }
 
-    let Some(path) = resolve_bg_dds_path(&rt.cfg.exe_dir, key) else {
+    let Some(path) = resolve_bg_dds_path(&rt.cfg.game_dir, key) else {
         send_json(s, 404, "{\"error\":\"dds not found\"}");
         return;
     };
@@ -578,6 +607,9 @@ fn handle_raw_dds(s: SOCKET, rt: &JukeboxRuntime, raw_key: &str, head_only: bool
 
     let mut buf = vec![0u8; 65536];
     loop {
+        if rt.stop_flag.load(Ordering::Acquire) {
+            break;
+        }
         match f.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
@@ -628,7 +660,7 @@ fn handle_bg_scene(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
         return;
     }
 
-    if let Some(json) = load_bg_scene_json(&rt.cfg.exe_dir) {
+    if let Some(json) = load_bg_scene_json(&rt.cfg.game_dir) {
         let arc = Arc::new(json);
         if let Ok(mut guard) = rt.shared.lock() {
             guard.bg_scene_json = Some(Arc::clone(&arc));
@@ -679,7 +711,7 @@ fn is_same_origin_post(host: Option<&str>, origin: Option<&str>, sec_fetch_site:
 
 fn handle_client(client: SOCKET, rt: &JukeboxRuntime) {
     let rcv_timeout_ms: u32 = 4000;
-    let snd_timeout_ms: u32 = 10000;
+    let snd_timeout_ms: u32 = 2000;
     unsafe {
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &rcv_timeout_ms as *const u32 as *const u8, 4);
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &snd_timeout_ms as *const u32 as *const u8, 4);
@@ -689,8 +721,36 @@ fn handle_client(client: SOCKET, rt: &JukeboxRuntime) {
     let mut total = 0usize;
     let mut hdr_end: Option<usize> = None;
     let mut content_len = 0usize;
+    let start_tick = unsafe { GetTickCount() };
 
     while total < req_buf.len() {
+        if rt.stop_flag.load(Ordering::Acquire) {
+            break;
+        }
+        let mut rfds = FD_SET {
+            fd_count: 1,
+            fd_array: [0; 64],
+        };
+        rfds.fd_array[0] = client;
+        let tv = TIMEVAL { tv_sec: 0, tv_usec: 150_000 };
+        let ready = unsafe {
+            select(
+                0,
+                &mut rfds,
+                core::ptr::null_mut(),
+                core::ptr::null_mut(),
+                &tv,
+            )
+        };
+        if ready < 0 || rt.stop_flag.load(Ordering::Acquire) {
+            break;
+        }
+        if ready == 0 {
+            if unsafe { GetTickCount() }.wrapping_sub(start_tick) >= rcv_timeout_ms {
+                break;
+            }
+            continue;
+        }
         let n = unsafe { recv(client, req_buf.as_mut_ptr().add(total), (req_buf.len() - total) as i32, 0) };
         if n <= 0 {
             break;
@@ -895,7 +955,7 @@ fn handle_client(client: SOCKET, rt: &JukeboxRuntime) {
                     return;
                 }
                 rt.last_reload_ms.store(now, Ordering::Release);
-                let new_db = MusicDb::load(&rt.cfg.exe_dir);
+                let new_db = MusicDb::load(&rt.cfg.game_dir);
                 let cnt = new_db.songs.len();
                 if let Ok(mut guard) = rt.shared.lock() {
                     guard.db = new_db;
@@ -932,7 +992,7 @@ pub fn run_http_server(rt: &'static JukeboxRuntime) {
 
     let ips = detect_lan_ips(&rt.cfg.override_ip);
     let primary_ip = ips.first().cloned().unwrap_or_else(|| String::from("127.0.0.1"));
-    let db = MusicDb::load(&rt.cfg.exe_dir);
+    let db = MusicDb::load(&rt.cfg.game_dir);
     let song_count = db.songs.len();
     if let Ok(mut guard) = rt.shared.lock() {
         guard.lan_ips = ips;
@@ -950,9 +1010,21 @@ pub fn run_http_server(rt: &'static JukeboxRuntime) {
             addr.sin_addr.s_addr = htonl(0);
             addr.sin_port = htons(rt.cfg.port);
 
-            if bind(srv, &addr, core::mem::size_of::<SOCKADDR_IN>() as i32) != SOCKET_ERROR
-                && listen(srv, 32) != SOCKET_ERROR
-            {
+            let mut bound = false;
+            for attempt in 0..6 {
+                if rt.stop_flag.load(Ordering::Acquire) {
+                    break;
+                }
+                if bind(srv, &addr, core::mem::size_of::<SOCKADDR_IN>() as i32) != SOCKET_ERROR {
+                    bound = true;
+                    break;
+                }
+                if attempt < 5 {
+                    crate::win32::Sleep(100);
+                }
+            }
+
+            if bound && listen(srv, 32) != SOCKET_ERROR {
                 let primary_url = format!("http://{}:{}/", primary_ip, rt.cfg.port);
                 print_console_qr(&primary_url, song_count);
 

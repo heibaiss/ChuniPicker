@@ -2,8 +2,8 @@ use crate::state::{
     runtime, ACK_BUSY_ANIMATING, ACK_NOT_IN_SELECT, ACK_OK_JUMPED, ACK_SONG_NOT_FOUND,
 };
 use crate::win32::{
-    FlushInstructionCache, GetCurrentProcess, GetTickCount, VirtualProtect, IMAGE_DOS_HEADER,
-    IMAGE_DOS_SIGNATURE, IMAGE_NT_HEADERS32, IMAGE_NT_SIGNATURE, PAGE_READWRITE,
+    FlushInstructionCache, GetCurrentProcess, GetTickCount, Sleep, VirtualProtect,
+    IMAGE_DOS_HEADER, IMAGE_DOS_SIGNATURE, IMAGE_NT_HEADERS32, IMAGE_NT_SIGNATURE, PAGE_READWRITE,
 };
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
@@ -66,11 +66,39 @@ type FnIsScrollIdle = unsafe extern "thiscall" fn(*mut c_void) -> u8;
 type FnUpdateGuide = unsafe extern "thiscall" fn(*mut c_void);
 type FnJumpTo = unsafe extern "thiscall" fn(*mut c_void, u32, u32, u32);
 
+// Verified CHUNITHM MATE (2.50) code fingerprints used when chaining onto an existing vtable hook
+const SIG_PLAY_SELECT_UPDATE: [u8; 5] = [0xE9, 0x65, 0x6A, 0xA0, 0x00];
+const SIG_FN_JUMP_TO: [u8; 11] = [
+    0x56, 0xFF, 0x74, 0x24, 0x10, 0x8B, 0xF1, 0xFF, 0x74, 0x24, 0x10,
+];
+
 static EXE_BASE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PLAY_SELECT_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 static PENDING_SEQ: AtomicI32 = AtomicI32::new(0);
 static PENDING_TICK: AtomicU32 = AtomicU32::new(0);
+static ACTIVE_HOOK_CALLS: AtomicU32 = AtomicU32::new(0);
+
+struct HookCallGuard;
+
+impl HookCallGuard {
+    #[inline(always)]
+    fn enter() -> Self {
+        ACTIVE_HOOK_CALLS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for HookCallGuard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        ACTIVE_HOOK_CALLS.fetch_sub(1, Ordering::Release);
+    }
+}
+
+pub fn is_hook_installed() -> bool {
+    HOOK_INSTALLED.load(Ordering::Acquire)
+}
 
 #[inline(always)]
 fn rva_addr(off: usize) -> usize {
@@ -215,6 +243,7 @@ fn ack_request(seq: i32, status: i32, tab: i32, idx: i32, mid: i32) {
 }
 
 unsafe extern "thiscall" fn hook_play_select_update(play_select: *mut c_void) {
+    let _call_guard = HookCallGuard::enter();
     if (play_select as usize) >= MIN_VALID_ADDR {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if let Some(rt) = runtime() {
@@ -394,11 +423,26 @@ pub unsafe fn install_hook(exe_base: usize) -> bool {
 
     let slot = (exe_base + RVA_PLAY_SELECT_VTABLE) as *mut usize;
     let expected = exe_base + RVA_PLAY_SELECT_UPDATE;
-    if *slot != expected {
-        return false;
+    let hook_addr = hook_play_select_update as *const () as usize;
+    let current_fn = *slot;
+    if current_fn != expected {
+        if current_fn < MIN_VALID_ADDR || current_fn == hook_addr {
+            return false;
+        }
+        let upd_slice = core::slice::from_raw_parts(
+            (exe_base + RVA_PLAY_SELECT_UPDATE) as *const u8,
+            SIG_PLAY_SELECT_UPDATE.len(),
+        );
+        let jump_slice = core::slice::from_raw_parts(
+            (exe_base + RVA_FN_JUMP_TO) as *const u8,
+            SIG_FN_JUMP_TO.len(),
+        );
+        if upd_slice != SIG_PLAY_SELECT_UPDATE || jump_slice != SIG_FN_JUMP_TO {
+            return false;
+        }
     }
 
-    ORIG_PLAY_SELECT_UPDATE.store(expected, Ordering::Release);
+    ORIG_PLAY_SELECT_UPDATE.store(current_fn, Ordering::Release);
 
     let mut old_prot = 0u32;
     if VirtualProtect(
@@ -413,8 +457,8 @@ pub unsafe fn install_hook(exe_base: usize) -> bool {
 
     let patched = AtomicUsize::from_ptr(slot)
         .compare_exchange(
-            expected,
-            hook_play_select_update as *const () as usize,
+            current_fn,
+            hook_addr,
             Ordering::AcqRel,
             Ordering::Acquire,
         )
@@ -475,5 +519,14 @@ pub unsafe fn uninstall_hook() {
             slot as *const c_void,
             core::mem::size_of::<usize>(),
         );
+    }
+
+    PENDING_SEQ.store(0, Ordering::Release);
+    PENDING_TICK.store(0, Ordering::Release);
+    for _ in 0..500 {
+        if ACTIVE_HOOK_CALLS.load(Ordering::Acquire) == 0 {
+            break;
+        }
+        Sleep(1);
     }
 }

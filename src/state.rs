@@ -3,7 +3,7 @@ use crate::win32::{self, CreateEventW, GetTickCount, ResetEvent, SetEvent, HANDL
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const ACK_IDLE: i32 = 0;
@@ -26,13 +26,15 @@ pub struct HistoryItem {
 }
 
 pub struct Config {
-    pub exe_dir: PathBuf,
+    pub game_dir: PathBuf,
+    pub dll_dir: PathBuf,
     pub port: u16,
     pub boot_delay_ms: u32,
     pub override_ip: String,
     pub ini_path: PathBuf,
     pub ini_section: String,
     pub initial_ui_style_arcade: bool,
+    pub loader_name: &'static str,
 }
 
 pub struct SharedData {
@@ -65,7 +67,7 @@ pub struct JukeboxRuntime {
 
     pub stop_flag: AtomicBool,
     pub ui_style_arcade: AtomicBool,
-    pub ack_event: usize,
+    pub ack_event: AtomicUsize,
     pub jump_lock: Mutex<()>,
     pub reload_lock: Mutex<()>,
     pub last_reload_ms: AtomicU32,
@@ -97,7 +99,7 @@ pub fn init_runtime(cfg: Config) -> &'static JukeboxRuntime {
             cur_music_idx: AtomicI32::new(-1),
             stop_flag: AtomicBool::new(false),
             ui_style_arcade: AtomicBool::new(initial_arcade),
-            ack_event: ack_ev as usize,
+            ack_event: AtomicUsize::new(ack_ev as usize),
             jump_lock: Mutex::new(()),
             reload_lock: Mutex::new(()),
             last_reload_ms: AtomicU32::new(0),
@@ -132,17 +134,28 @@ impl JukeboxRuntime {
     }
 
     pub fn reset_ack(&self) {
-        if self.ack_event != 0 {
+        let ev = self.ack_event.load(Ordering::Acquire);
+        if ev != 0 {
             unsafe {
-                ResetEvent(self.ack_event as HANDLE);
+                ResetEvent(ev as HANDLE);
             }
         }
     }
 
     pub fn signal_ack(&self) {
-        if self.ack_event != 0 {
+        let ev = self.ack_event.load(Ordering::Acquire);
+        if ev != 0 {
             unsafe {
-                SetEvent(self.ack_event as HANDLE);
+                SetEvent(ev as HANDLE);
+            }
+        }
+    }
+
+    pub fn close_ack_event(&self) {
+        let ev = self.ack_event.swap(0, Ordering::AcqRel);
+        if ev != 0 {
+            unsafe {
+                win32::CloseHandle(ev as HANDLE);
             }
         }
     }

@@ -363,7 +363,7 @@ pub fn decode_jacket_bmp150(path: &Path) -> Option<Vec<u8>> {
     encode_bmp24_resized_150(w, h, &rgba)
 }
 
-pub fn resolve_bg_dds_path(exe_dir: &Path, key: &str) -> Option<PathBuf> {
+pub fn resolve_bg_dds_path(game_dir: &Path, key: &str) -> Option<PathBuf> {
     let filename = match key {
         "bg-mate" => "CHU_UI_Common_BK_00_Mate.dds",
         "bg-cloud" => "CHU_UI_Common_BK_00_Mate_cloud.dds",
@@ -374,18 +374,18 @@ pub fn resolve_bg_dds_path(exe_dir: &Path, key: &str) -> Option<PathBuf> {
         "bg-looptext" => "CHU_UI_Common_BK_03_Mate_a_looptext.dds",
         _ => return None,
     };
-    let p1 = exe_dir.join("..").join("data").join("surfboard").join("texture").join(filename);
+    let p1 = game_dir.join("..").join("data").join("surfboard").join("texture").join(filename);
     if p1.is_file() {
         return Some(p1);
     }
-    let p2 = exe_dir.join("data").join("surfboard").join("texture").join(filename);
+    let p2 = game_dir.join("data").join("surfboard").join("texture").join(filename);
     if p2.is_file() {
         return Some(p2);
     }
     None
 }
 
-pub fn load_ui_asset_png(exe_dir: &Path, key: &str) -> Option<Vec<u8>> {
+pub fn load_ui_asset_png(game_dir: &Path, key: &str) -> Option<Vec<u8>> {
     let (filename, crop, downscale2x) = match key {
         "bg-stripe" => ("CHU_UI_Common_pattern_00.dds", None, false),
         "logo-mate" => ("CHU_UI_Common_Select_genre_00_v10.dds", Some((614, 488, 204, 140)), false),
@@ -402,9 +402,9 @@ pub fn load_ui_asset_png(exe_dir: &Path, key: &str) -> Option<Vec<u8>> {
         _ => return None,
     };
 
-    let mut path = exe_dir.join("..").join("data").join("surfboard").join("texture").join(filename);
+    let mut path = game_dir.join("..").join("data").join("surfboard").join("texture").join(filename);
     if !path.is_file() {
-        path = exe_dir.join("data").join("surfboard").join("texture").join(filename);
+        path = game_dir.join("data").join("surfboard").join("texture").join(filename);
     }
     let (w, h, rgba) = decode_dds_region_rgba(&path, crop, downscale2x)?;
     encode_rgba(w, h, &rgba)

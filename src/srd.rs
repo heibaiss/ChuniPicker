@@ -354,8 +354,8 @@ fn push_rgba(out: &mut String, c: [u8; 4]) {
 
 /// Parses SEGA's CHUNITHM MATE Surfride scene (`CHU_UI_Common_BK_00_v11.srd`) directly from the
 /// local game directory and returns Layer 0 (`L_Background_Default`) + `A_loop` as compact JSON.
-pub fn load_bg_scene_json(exe_dir: &Path) -> Option<Vec<u8>> {
-    let mut path = exe_dir
+pub fn load_bg_scene_json(game_dir: &Path) -> Option<Vec<u8>> {
+    let mut path = game_dir
         .join("..")
         .join("data")
         .join("surfboard")
@@ -363,7 +363,7 @@ pub fn load_bg_scene_json(exe_dir: &Path) -> Option<Vec<u8>> {
         .join("commonBackGround")
         .join("CHU_UI_Common_BK_00_v11.srd");
     if !path.is_file() {
-        path = exe_dir
+        path = game_dir
             .join("data")
             .join("surfboard")
             .join("common")

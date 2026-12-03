@@ -316,14 +316,19 @@ fn scan_music_dir(root: &Path, songs: &mut Vec<MusicSong>, by_id: &mut HashMap<i
 }
 
 impl MusicDb {
-    pub fn load(exe_dir: &Path) -> Self {
+    pub fn load(game_dir: &Path) -> Self {
         let mut songs = Vec::with_capacity(2560);
         let mut by_id = HashMap::with_capacity(2560);
 
-        let a000 = exe_dir.join("..").join("data").join("A000").join("music");
-        scan_music_dir(&a000, &mut songs, &mut by_id);
+        let a000_parent = game_dir.join("..").join("data").join("A000").join("music");
+        if a000_parent.is_dir() {
+            scan_music_dir(&a000_parent, &mut songs, &mut by_id);
+        } else {
+            let a000_local = game_dir.join("data").join("A000").join("music");
+            scan_music_dir(&a000_local, &mut songs, &mut by_id);
+        }
 
-        let opt_root = exe_dir.join("option");
+        let opt_root = game_dir.join("option");
         if let Ok(entries) = fs::read_dir(&opt_root) {
             let mut opt_dirs: Vec<String> = entries
                 .flatten()

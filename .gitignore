@@ -5,7 +5,9 @@
 *.exp
 *.lib
 ChuniPicker.ini
+ChuniPicker.toml
 chuni_jukebox.ini
+*.log
 .DS_Store
 Thumbs.db
 .vscode/
