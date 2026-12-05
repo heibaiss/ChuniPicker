@@ -1,6 +1,6 @@
 # ChuniPicker
 
-轻量级局域网选歌台 DLL（编译目标：`i686-pc-windows-gnu`），内置零外部前端依赖的 Web 界面与二维码入口，供同一局域网下的手机或平板浏览本地曲库并触发游戏选曲跳转。
+轻量级局域网选歌台 DLL（编译目标：`i686-pc-windows-gnu`），内置零外部前端依赖的 Web 界面与二维码入口，供同一局域网下的手机或平板浏览本地曲库并触发游戏选曲跳转。接入弹幕点歌需要额外使用[ChuniPicker-Live](https://github.com/heibaiss/ChuniPicker-Live)
 
 ## 主要功能
 
