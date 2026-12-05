@@ -12,12 +12,12 @@
 
 ## 安装方式
 
-- **AppleChu（推荐）**：将 `ChuniPicker.dll` 放入 `bin\mods\` 目录即可自动加载，无需修改 `start.bat`；支持 AppleChu 的配置（`mods\config\ChuniPicker.toml`）、日志与热重载。
+- **AppleChu（推荐）**：将 `ChuniPicker.dll` 放入 `bin\mods\` 目录即可自动加载，无需修改 `start.bat`。
 - **传统注入**：继续支持通过 `inject_x86.exe -k ChuniPicker.dll chusanApp.exe` 加载。
 
 ## 配置说明
 
-将 `ChuniPicker.ini.example` 复制为 `ChuniPicker.ini` 并放置于 `ChuniPicker.dll` 同目录（AppleChu 用户也可将相同字段写入 `mods\config\ChuniPicker.toml` 的 `[ChuniPicker]` 段中，均保留默认即可）：
+将 `ChuniPicker.ini.example` 复制为 `ChuniPicker.ini` 并放置于 `ChuniPicker.dll` 同目录：
 
 ```ini
 [ChuniPicker]
