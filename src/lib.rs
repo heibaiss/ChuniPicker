@@ -353,7 +353,11 @@ pub unsafe extern "C" fn chumod_init(
         };
         if exe_base != 0 {
             if hook::install_hook(exe_base) {
-                api_helper.log_info("PlaySelect vtable hook installed");
+                if let Some(summary) = hook::resolved_summary() {
+                    api_helper.log_info(&format!("PlaySelect vtable hook installed ({summary})"));
+                } else {
+                    api_helper.log_info("PlaySelect vtable hook installed");
+                }
             } else {
                 api_helper.log_warn(
                     "PlaySelect vtable hook skipped (executable offset mismatch or already guarded)",

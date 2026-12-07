@@ -397,7 +397,9 @@
       const logo = document.createElement("span");
       logo.className = "ver-logo";
       logo.setAttribute("aria-hidden", "true");
-      applyVersionSprite(logo, v.id);
+      if (!applyVersionSprite(logo, v.id)) {
+        logo.hidden = true;
+      }
 
       const label = document.createElement("span");
       label.textContent = v.name;
@@ -844,6 +846,11 @@
   async function init() {
     setupUiStyleToggle();
     setupMobileHeaderScroll();
+    const verAtlasProbe = new Image();
+    verAtlasProbe.onerror = () => {
+      els.versionPills.classList.add("no-ver-sprites");
+    };
+    verAtlasProbe.src = "/api/asset/versions.png?v=2";
     if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {
       state.versionsExpanded = false;
       els.versionPills.hidden = true;

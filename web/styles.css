@@ -19,6 +19,7 @@
   --target-size: 24px;
   --header-h: 132px;
   --bar-h: 6px;
+  --backdrop-bg: #14223a;
 }
 
 @media (pointer: coarse) {
@@ -44,7 +45,7 @@ body {
   min-block-size: 100dvh;
   font-family: "Segoe UI", "Microsoft YaHei UI", "Hiragino Kaku Gothic ProN", "Meiryo", system-ui, sans-serif;
   color: var(--mate-ink);
-  background-color: #fde03e;
+  background-color: var(--backdrop-bg);
   overflow-wrap: break-word;
   padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
@@ -113,7 +114,7 @@ li {
   overflow: hidden;
   user-select: none;
   contain: strict;
-  background-color: #fde03e;
+  background-color: var(--backdrop-bg);
 }
 
 .mate-bg-canvas {
@@ -597,6 +598,10 @@ html[data-ui-style="arcade"] .btn-style-toggle .icon-style-flat {
   flex-shrink: 0;
   background-image: url("/api/asset/versions.png?v=2");
   background-repeat: no-repeat;
+}
+
+.version-grid.no-ver-sprites .ver-logo {
+  display: none;
 }
 
 .console-toolbar {

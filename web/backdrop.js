@@ -13,7 +13,14 @@
   let texCanvases = [];
   let cropCache = new Map();
   let tintCache = new Map();
-  let specialIds = { top: new Set(), bottom: new Set(), comment: -1, windows: -1 };
+  let fallbackBg = "#14223a";
+  let specialIds = {
+    top: new Set(),
+    bottom: new Set(),
+    hasEdgePair: false,
+    comment: -1,
+    windows: -1,
+  };
 
   let rafId = 0;
   let resizeQueued = false;
@@ -267,26 +274,66 @@
 
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
-      const pname = childMap[i] >= 0 ? nodes[childMap[i]].n : "";
-      if (n.n === "comment" && pname === "frame" && commentId < 0) {
+      const name = String(n.n || "").toLowerCase();
+      const pname = childMap[i] >= 0 ? String(nodes[childMap[i]].n || "").toLowerCase() : "";
+      if (name === "comment" && pname === "frame" && commentId < 0) {
         commentId = i;
-      } else if (n.n === "windows" && pname === "frame" && windowsId < 0) {
+      } else if (name === "windows" && pname === "frame" && windowsId < 0) {
         windowsId = i;
       } else if (
-        (n.n === "top" && (pname === "color" || pname === "frame")) ||
-        n.n === "top_line" ||
-        n.n === "top_text"
+        (name === "top" && (pname === "color" || pname === "frame")) ||
+        name === "top_line" ||
+        name === "top_text"
       ) {
         topIds.add(i);
       } else if (
-        (n.n === "bottom" && (pname === "color" || pname === "frame")) ||
-        n.n === "bottom_line" ||
-        n.n === "bottom_text"
+        (name === "bottom" && (pname === "color" || pname === "frame")) ||
+        name === "bottom_line" ||
+        name === "bottom_text"
       ) {
         bottomIds.add(i);
       }
     }
-    specialIds = { top: topIds, bottom: bottomIds, comment: commentId, windows: windowsId };
+    specialIds = {
+      top: topIds,
+      bottom: bottomIds,
+      hasEdgePair: topIds.size > 0 && bottomIds.size > 0,
+      comment: commentId,
+      windows: windowsId,
+    };
+  }
+
+  function detectFallbackBg(sc, canvases) {
+    if (!sc) return "#14223a";
+    const nodes = sc.nodes || [];
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (
+        n.kind === 1 &&
+        n.tex < 0 &&
+        n.w >= sc.w * 0.7 &&
+        n.h >= sc.h * 0.7 &&
+        n.vc &&
+        n.vc[0] &&
+        n.vc[0][0] >= 200
+      ) {
+        return `rgb(${n.vc[0][1]},${n.vc[0][2]},${n.vc[0][3]})`;
+      }
+    }
+    for (let i = 0; i < canvases.length; i++) {
+      const c = canvases[i];
+      if (!c || c.width < sc.w * 0.5 || c.height < sc.h * 0.5) continue;
+      try {
+        const octx = c.getContext("2d");
+        if (octx) {
+          const d = octx.getImageData(2, 2, 1, 1).data;
+          if (d[3] >= 200) {
+            return `rgb(${d[0]},${d[1]},${d[2]})`;
+          }
+        }
+      } catch (_) {}
+    }
+    return "#14223a";
   }
 
   function getCropSource(tid, crid) {
@@ -453,11 +500,13 @@
       }
     }
 
-    if (edgeDeltaY > 0) {
-      if (specialIds.top.has(cid)) ty -= edgeDeltaY;
-      else if (specialIds.bottom.has(cid)) ty += edgeDeltaY + bottomBarScene;
-    } else if (bottomBarScene > 0 && specialIds.bottom.has(cid)) {
-      ty += bottomBarScene;
+    if (specialIds.hasEdgePair) {
+      if (edgeDeltaY > 0) {
+        if (specialIds.top.has(cid)) ty -= edgeDeltaY;
+        else if (specialIds.bottom.has(cid)) ty += edgeDeltaY + bottomBarScene;
+      } else if (bottomBarScene > 0 && specialIds.bottom.has(cid)) {
+        ty += bottomBarScene;
+      }
     }
     if (commentShiftX !== 0 && cid === specialIds.comment) tx += commentShiftX;
     if (windowsShiftX !== 0 && cid === specialIds.windows) tx += windowsShiftX;
@@ -557,8 +606,8 @@
     bottomBarScene = isQr ? 0 : 6 / cssScale;
 
     if (visHalfW < 620) {
-      commentShiftX = (620 - visHalfW) * 0.68;
-      windowsShiftX = -(620 - visHalfW) * 0.35;
+      commentShiftX = specialIds.comment >= 0 ? (620 - visHalfW) * 0.68 : 0;
+      windowsShiftX = specialIds.windows >= 0 ? -(620 - visHalfW) * 0.35 : 0;
     } else {
       commentShiftX = 0;
       windowsShiftX = 0;
@@ -587,7 +636,7 @@
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
-    ctx.fillStyle = "#fde03e";
+    ctx.fillStyle = fallbackBg;
     ctx.fillRect(0, 0, cw, ch);
 
     ctx.translate(cw / 2, ch / 2);
@@ -666,6 +715,8 @@
         (scene.textures || []).map((t) => loadDdsWithRetry(`/api/dds/${t.key}.dds`, 2))
       );
       texCanvases = loaded;
+      fallbackBg = detectFallbackBg(scene, texCanvases);
+      document.documentElement.style.setProperty("--backdrop-bg", fallbackBg);
       cropCache.clear();
       tintCache.clear();
       if (!document.hidden) {

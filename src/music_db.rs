@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -39,12 +40,27 @@ pub const MUSIC_CATS: [(i32, &str); 7] = [
     (5, "ORIGINAL"),
 ];
 
-pub fn ver_name(ver_id: i32) -> &'static str {
-    if (0..22).contains(&ver_id) {
-        MUSIC_VERSION_NAMES[ver_id as usize]
+pub fn resolve_ver_name(ver_id: i32, tag_str: &str) -> String {
+    if (0..MUSIC_VERSION_NAMES.len() as i32).contains(&ver_id) {
+        MUSIC_VERSION_NAMES[ver_id as usize].to_owned()
     } else {
-        "MATE"
+        let trimmed = tag_str.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("invalid") {
+            trimmed.to_owned()
+        } else if ver_id < 0 {
+            "OTHER".to_owned()
+        } else {
+            format!("VER {ver_id}")
+        }
     }
+}
+
+pub fn default_versions() -> Vec<(i32, String)> {
+    MUSIC_VERSION_NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, &name)| (i as i32, name.to_owned()))
+        .collect()
 }
 
 pub fn cat_name(cat_id: i32) -> &'static str {
@@ -76,6 +92,7 @@ pub struct FumenInfo {
 pub struct MusicSong {
     pub id: i32,
     pub ver_id: i32,
+    pub ver_name: String,
     pub cats: Vec<i32>,
     pub is_we: bool,
     pub we_stars: u8,
@@ -88,10 +105,20 @@ pub struct MusicSong {
     pub jacket_path: Option<PathBuf>,
 }
 
-#[derive(Default)]
 pub struct MusicDb {
     pub songs: Vec<MusicSong>,
+    pub versions: Vec<(i32, String)>,
     pub json_buf: Arc<Vec<u8>>,
+}
+
+impl Default for MusicDb {
+    fn default() -> Self {
+        Self {
+            songs: Vec::new(),
+            versions: default_versions(),
+            json_buf: Arc::new(Vec::new()),
+        }
+    }
 }
 
 fn is_safe_rel_path(rel: &str) -> bool {
@@ -181,10 +208,16 @@ fn parse_music_xml(xml_path: &Path, dir_path: &Path) -> Option<MusicSong> {
         .and_then(|(b, _)| extract_tag(b, "str"))
         .unwrap_or_default();
 
-    let ver_id = find_block(&xml, "releaseTagName", 0)
-        .and_then(|(b, _)| extract_tag(b, "id"))
-        .and_then(|v| v.trim().parse::<i32>().ok())
-        .unwrap_or(21);
+    let (ver_id, ver_tag_str) = find_block(&xml, "releaseTagName", 0)
+        .map(|(b, _)| {
+            let vid = extract_tag(b, "id")
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .unwrap_or(-1);
+            let vstr = extract_tag(b, "str").unwrap_or_default();
+            (vid, vstr)
+        })
+        .unwrap_or((-1, String::new()));
+    let ver_name = resolve_ver_name(ver_id, &ver_tag_str);
 
     let mut cats = Vec::with_capacity(4);
     if let Some((g_blk, _)) = find_block(&xml, "genreNames", 0) {
@@ -261,6 +294,7 @@ fn parse_music_xml(xml_path: &Path, dir_path: &Path) -> Option<MusicSong> {
     Some(MusicSong {
         id,
         ver_id,
+        ver_name,
         cats,
         is_we,
         we_stars,
@@ -292,6 +326,59 @@ pub fn push_json_str(out: &mut String, s: &str) {
         }
     }
     out.push('"');
+}
+
+fn natural_cmp_ascii(a: &str, b: &str) -> Ordering {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < ab.len() && j < bb.len() {
+        if ab[i].is_ascii_digit() && bb[j].is_ascii_digit() {
+            let i_start = i;
+            while i < ab.len() && ab[i].is_ascii_digit() {
+                i += 1;
+            }
+            let j_start = j;
+            while j < bb.len() && bb[j].is_ascii_digit() {
+                j += 1;
+            }
+            let a_digs = &ab[i_start..i];
+            let b_digs = &bb[j_start..j];
+            let a_trim = a_digs
+                .iter()
+                .position(|&c| c != b'0')
+                .map(|p| &a_digs[p..])
+                .unwrap_or(&[]);
+            let b_trim = b_digs
+                .iter()
+                .position(|&c| c != b'0')
+                .map(|p| &b_digs[p..])
+                .unwrap_or(&[]);
+            match a_trim.len().cmp(&b_trim.len()) {
+                Ordering::Equal => match a_trim.cmp(b_trim) {
+                    Ordering::Equal => {
+                        if a_digs.len() != b_digs.len() {
+                            return a_digs.len().cmp(&b_digs.len());
+                        }
+                    }
+                    ord => return ord,
+                },
+                ord => return ord,
+            }
+        } else {
+            let ac = ab[i].to_ascii_lowercase();
+            let bc = bb[j].to_ascii_lowercase();
+            match ac.cmp(&bc) {
+                Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                ord => return ord,
+            }
+        }
+    }
+    ab.len().cmp(&bb.len())
 }
 
 fn scan_music_dir(root: &Path, songs: &mut Vec<MusicSong>, by_id: &mut HashMap<i32, usize>) {
@@ -336,7 +423,7 @@ impl MusicDb {
                 .filter_map(|e| e.file_name().into_string().ok())
                 .filter(|n| !n.starts_with('.'))
                 .collect();
-            opt_dirs.sort_by_key(|a| a.to_ascii_lowercase());
+            opt_dirs.sort_by(|a, b| natural_cmp_ascii(a, b));
             for name in opt_dirs {
                 let omusic = opt_root.join(&name).join("music");
                 scan_music_dir(&omusic, &mut songs, &mut by_id);
@@ -344,8 +431,9 @@ impl MusicDb {
         }
 
         songs.sort_unstable_by_key(|s| s.id);
-        let json_buf = Arc::new(build_json(&songs).into_bytes());
-        Self { songs, json_buf }
+        let versions = build_versions(&songs);
+        let json_buf = Arc::new(build_json(&songs, &versions).into_bytes());
+        Self { songs, versions, json_buf }
     }
 
     pub fn find(&self, id: i32) -> Option<&MusicSong> {
@@ -353,16 +441,33 @@ impl MusicDb {
     }
 }
 
-fn build_json(songs: &[MusicSong]) -> String {
+fn build_versions(songs: &[MusicSong]) -> Vec<(i32, String)> {
+    let mut versions = default_versions();
+    let known_len = MUSIC_VERSION_NAMES.len() as i32;
+    let mut extras: HashMap<i32, String> = HashMap::new();
+    for s in songs {
+        if !(0..known_len).contains(&s.ver_id) {
+            extras
+                .entry(s.ver_id)
+                .or_insert_with(|| s.ver_name.clone());
+        }
+    }
+    let mut extra_vec: Vec<(i32, String)> = extras.into_iter().collect();
+    extra_vec.sort_by_key(|(id, _)| if *id < 0 { (1, *id) } else { (0, *id) });
+    versions.extend(extra_vec);
+    versions
+}
+
+fn build_json(songs: &[MusicSong], versions: &[(i32, String)]) -> String {
     const DIFF_KEYS: [&str; 6] = ["basic", "advanced", "expert", "master", "ultima", "worldsend"];
     let mut jb = String::with_capacity(songs.len() * 240 + 2048);
 
     let _ = write!(jb, "{{\"count\":{},\"versions\":[", songs.len());
-    for (i, name) in MUSIC_VERSION_NAMES.iter().enumerate() {
+    for (i, (id, name)) in versions.iter().enumerate() {
         if i > 0 {
             jb.push(',');
         }
-        let _ = write!(jb, "{{\"id\":{},\"name\":", i);
+        let _ = write!(jb, "{{\"id\":{},\"name\":", id);
         push_json_str(&mut jb, name);
         jb.push('}');
     }
@@ -388,7 +493,7 @@ fn build_json(songs: &[MusicSong]) -> String {
         jb.push_str(",\"artist\":");
         push_json_str(&mut jb, &s.artist);
         let _ = write!(jb, ",\"ver\":{},\"verName\":", s.ver_id);
-        push_json_str(&mut jb, ver_name(s.ver_id));
+        push_json_str(&mut jb, &s.ver_name);
 
         jb.push_str(",\"cats\":[");
         for (c, &cid) in s.cats.iter().enumerate() {
@@ -442,4 +547,83 @@ fn build_json(songs: &[MusicSong]) -> String {
 
     jb.push_str("]}");
     jb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_ver_name_handles_known_future_and_invalid_tags() {
+        assert_eq!(resolve_ver_name(0, "v1 1.00.00"), "ORIGIN");
+        assert_eq!(resolve_ver_name(21, "v2 2.50.00"), "MATE");
+        assert_eq!(resolve_ver_name(22, "v2 2.55.00"), "v2 2.55.00");
+        assert_eq!(resolve_ver_name(25, ""), "VER 25");
+        assert_eq!(resolve_ver_name(25, "Invalid"), "VER 25");
+        assert_eq!(resolve_ver_name(-1, "Invalid"), "OTHER");
+        assert_eq!(resolve_ver_name(-1, ""), "OTHER");
+    }
+
+    #[test]
+    fn build_versions_appends_future_and_other_versions() {
+        let songs = vec![
+            MusicSong {
+                id: 1,
+                ver_id: 21,
+                ver_name: "MATE".to_owned(),
+                cats: vec![5],
+                is_we: false,
+                we_stars: 0,
+                title: "A".to_owned(),
+                sort_name: String::new(),
+                artist: String::new(),
+                we_tag: String::new(),
+                fumens: [FumenInfo::default(); 6],
+                max_const: 0.0,
+                jacket_path: None,
+            },
+            MusicSong {
+                id: 2,
+                ver_id: 22,
+                ver_name: "v2 2.55.00".to_owned(),
+                cats: vec![5],
+                is_we: false,
+                we_stars: 0,
+                title: "B".to_owned(),
+                sort_name: String::new(),
+                artist: String::new(),
+                we_tag: String::new(),
+                fumens: [FumenInfo::default(); 6],
+                max_const: 0.0,
+                jacket_path: None,
+            },
+            MusicSong {
+                id: 3,
+                ver_id: -1,
+                ver_name: "OTHER".to_owned(),
+                cats: vec![5],
+                is_we: false,
+                we_stars: 0,
+                title: "C".to_owned(),
+                sort_name: String::new(),
+                artist: String::new(),
+                we_tag: String::new(),
+                fumens: [FumenInfo::default(); 6],
+                max_const: 0.0,
+                jacket_path: None,
+            },
+        ];
+        let vers = build_versions(&songs);
+        assert_eq!(vers.len(), 24);
+        assert_eq!(vers[21], (21, "MATE".to_owned()));
+        assert_eq!(vers[22], (22, "v2 2.55.00".to_owned()));
+        assert_eq!(vers[23], (-1, "OTHER".to_owned()));
+    }
+
+    #[test]
+    fn natural_sort_orders_option_packs_numerically() {
+        let mut names = vec!["A1000", "A002", "A999", "A010", "A001", "A100"];
+        names.sort_by(|a, b| natural_cmp_ascii(a, b));
+        assert_eq!(names, vec!["A001", "A002", "A010", "A100", "A999", "A1000"]);
+    }
 }

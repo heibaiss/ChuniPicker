@@ -1,8 +1,8 @@
-use crate::dds::{decode_jacket_bmp150, load_ui_asset_png, resolve_bg_dds_path};
-use crate::music_db::{push_json_str, ver_name, MusicDb, MUSIC_CATS, MUSIC_VERSION_NAMES};
+use crate::dds::{decode_jacket_bmp150, load_ui_asset_png, load_version_logo_png, resolve_bg_dds_path};
+use crate::music_db::{push_json_str, MusicDb, MUSIC_CATS};
 use crate::net_ip::detect_lan_ips;
 use crate::qr::{print_console_qr, qr_to_svg};
-use crate::srd::load_bg_scene_json;
+use crate::srd::{is_safe_dds_stem, load_bg_scene};
 use crate::state::{
     JukeboxRuntime, ACK_BUSY_ANIMATING, ACK_OK_JUMPED, ACK_SONG_NOT_FOUND,
 };
@@ -161,6 +161,12 @@ fn handle_aliases(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
         rt.cfg.game_dir.join("aliases.json"),
     ];
     for custom_path in alias_candidates {
+        let Ok(meta) = fs::metadata(&custom_path) else {
+            continue;
+        };
+        if meta.len() == 0 || meta.len() >= 2 * 1024 * 1024 {
+            continue;
+        }
         if let Ok(bytes) = fs::read(&custom_path) {
             if !bytes.is_empty() && bytes.len() < 2 * 1024 * 1024 {
                 send_response_ex(
@@ -189,11 +195,11 @@ fn handle_aliases(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
 
 fn handle_info(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
     let ips = detect_lan_ips(&rt.cfg.override_ip);
-    let song_cnt = if let Ok(mut guard) = rt.shared.lock() {
+    let (song_cnt, versions) = if let Ok(mut guard) = rt.shared.lock() {
         guard.lan_ips = ips.clone();
-        guard.db.songs.len()
+        (guard.db.songs.len(), guard.db.versions.clone())
     } else {
-        0
+        (0, Vec::new())
     };
 
     let mut jb = String::with_capacity(2048);
@@ -220,11 +226,11 @@ fn handle_info(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
     jb.push_str("],\"primary_url\":");
     push_json_str(&mut jb, &primary);
     let _ = write!(jb, ",\"song_count\":{},\"versions\":[", song_cnt);
-    for (i, name) in MUSIC_VERSION_NAMES.iter().enumerate() {
+    for (i, (id, name)) in versions.iter().enumerate() {
         if i > 0 {
             jb.push(',');
         }
-        let _ = write!(jb, "{{\"id\":{},\"name\":", i);
+        let _ = write!(jb, "{{\"id\":{},\"name\":", id);
         push_json_str(&mut jb, name);
         jb.push('}');
     }
@@ -348,6 +354,12 @@ fn handle_status(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
         hook_ok
     );
     push_json_str(&mut jb, rt.cfg.loader_name);
+    jb.push_str(",\"hook_profile\":");
+    if let Some(prof) = crate::hook::resolved_summary() {
+        push_json_str(&mut jb, &prof);
+    } else {
+        jb.push_str("null");
+    }
     let _ = write!(
         jb,
         ",\"play_select_state\":{},\
@@ -365,7 +377,7 @@ fn handle_status(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
         rt.shared
             .lock()
             .ok()
-            .and_then(|g| g.db.find(cur_mid).map(|song| (song.id, song.title.clone(), song.artist.clone(), ver_name(song.ver_id))))
+            .and_then(|g| g.db.find(cur_mid).map(|song| (song.id, song.title.clone(), song.artist.clone(), song.ver_name.clone())))
     } else {
         None
     };
@@ -376,7 +388,7 @@ fn handle_status(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
         jb.push_str(",\"artist\":");
         push_json_str(&mut jb, &artist);
         jb.push_str(",\"verName\":");
-        push_json_str(&mut jb, vname);
+        push_json_str(&mut jb, &vname);
         jb.push('}');
     } else {
         jb.push_str("null");
@@ -417,7 +429,7 @@ fn handle_request_jump(s: SOCKET, rt: &JukeboxRuntime, body: &str) {
             (
                 song.title.clone(),
                 song.artist.clone(),
-                ver_name(song.ver_id),
+                song.ver_name.clone(),
                 song.is_we,
                 song.we_tag.clone(),
             )
@@ -490,7 +502,7 @@ fn handle_request_jump(s: SOCKET, rt: &JukeboxRuntime, body: &str) {
     jb.push_str(",\"artist\":");
     push_json_str(&mut jb, &song_artist);
     jb.push_str(",\"verName\":");
-    push_json_str(&mut jb, song_ver);
+    push_json_str(&mut jb, &song_ver);
     let _ = write!(jb, ",\"we\":{},\"weTag\":", if song_we { "true" } else { "false" });
     push_json_str(&mut jb, &song_wetag);
     jb.push_str("},\"history\":");
@@ -547,7 +559,26 @@ fn handle_ui_asset(s: SOCKET, rt: &JukeboxRuntime, raw_key: &str, head_only: boo
         return;
     }
 
-    if let Some(png) = load_ui_asset_png(&rt.cfg.game_dir, key) {
+    let png_res = if key == "logo-current" {
+        let max_ver = rt
+            .shared
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.db.songs
+                    .iter()
+                    .map(|song| song.ver_id)
+                    .filter(|v| (0..22).contains(v))
+                    .max()
+            });
+        match max_ver {
+            Some(v) => load_version_logo_png(&rt.cfg.game_dir, v),
+            None => None,
+        }
+    } else {
+        load_ui_asset_png(&rt.cfg.game_dir, key)
+    };
+    if let Some(png) = png_res {
         let arc = Arc::new(png);
         if arc.len() <= MAX_ASSET_CACHE_BYTES {
             if let Ok(mut guard) = rt.shared.lock() {
@@ -574,14 +605,57 @@ fn handle_ui_asset(s: SOCKET, rt: &JukeboxRuntime, raw_key: &str, head_only: boo
     }
 }
 
+fn ensure_bg_scene_loaded(rt: &JukeboxRuntime) -> Option<Arc<Vec<u8>>> {
+    if let Some(cached) = rt
+        .shared
+        .lock()
+        .ok()
+        .and_then(|g| g.bg_scene_json.clone())
+    {
+        return Some(cached);
+    }
+
+    let _decode_guard = DECODE_LOCK.lock();
+    if let Some(cached) = rt
+        .shared
+        .lock()
+        .ok()
+        .and_then(|g| g.bg_scene_json.clone())
+    {
+        return Some(cached);
+    }
+
+    let bg = load_bg_scene(&rt.cfg.game_dir)?;
+    let arc = Arc::new(bg.json);
+    if let Ok(mut guard) = rt.shared.lock() {
+        guard.bg_scene_json = Some(Arc::clone(&arc));
+        guard.bg_dds_allowlist = bg.dds_allowlist;
+    }
+    Some(arc)
+}
+
 fn handle_raw_dds(s: SOCKET, rt: &JukeboxRuntime, raw_key: &str, head_only: bool) {
     let key = raw_key.strip_suffix(".dds").unwrap_or(raw_key);
-    if key.contains('/') || key.contains('\\') || key.contains("..") {
+    if !is_safe_dds_stem(key) {
         send_json(s, 404, "{\"error\":\"invalid dds\"}");
         return;
     }
 
-    let Some(path) = resolve_bg_dds_path(&rt.cfg.game_dir, key) else {
+    let (mut allowlisted, scene_loaded) = rt
+        .shared
+        .lock()
+        .ok()
+        .map(|g| (g.bg_dds_allowlist.get(key).cloned(), g.bg_scene_json.is_some()))
+        .unwrap_or((None, false));
+    if allowlisted.is_none() && !scene_loaded {
+        let _ = ensure_bg_scene_loaded(rt);
+        allowlisted = rt
+            .shared
+            .lock()
+            .ok()
+            .and_then(|g| g.bg_dds_allowlist.get(key).cloned());
+    }
+    let Some(path) = allowlisted.or_else(|| resolve_bg_dds_path(&rt.cfg.game_dir, key)) else {
         send_json(s, 404, "{\"error\":\"dds not found\"}");
         return;
     };
@@ -622,50 +696,7 @@ fn handle_raw_dds(s: SOCKET, rt: &JukeboxRuntime, raw_key: &str, head_only: bool
 }
 
 fn handle_bg_scene(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
-    if let Some(cached) = rt
-        .shared
-        .lock()
-        .ok()
-        .and_then(|g| g.bg_scene_json.clone())
-    {
-        send_response_ex(
-            s,
-            200,
-            "OK",
-            "application/json; charset=utf-8",
-            &cached,
-            "public, max-age=3600",
-            head_only,
-        );
-        return;
-    }
-
-    let _decode_guard = DECODE_LOCK.lock();
-    if let Some(cached) = rt
-        .shared
-        .lock()
-        .ok()
-        .and_then(|g| g.bg_scene_json.clone())
-    {
-        drop(_decode_guard);
-        send_response_ex(
-            s,
-            200,
-            "OK",
-            "application/json; charset=utf-8",
-            &cached,
-            "public, max-age=3600",
-            head_only,
-        );
-        return;
-    }
-
-    if let Some(json) = load_bg_scene_json(&rt.cfg.game_dir) {
-        let arc = Arc::new(json);
-        if let Ok(mut guard) = rt.shared.lock() {
-            guard.bg_scene_json = Some(Arc::clone(&arc));
-        }
-        drop(_decode_guard);
+    if let Some(arc) = ensure_bg_scene_loaded(rt) {
         send_response_ex(
             s,
             200,
@@ -676,7 +707,6 @@ fn handle_bg_scene(s: SOCKET, rt: &JukeboxRuntime, head_only: bool) {
             head_only,
         );
     } else {
-        drop(_decode_guard);
         send_json(s, 404, "{\"error\":\"background scene not found\"}");
     }
 }
@@ -959,6 +989,7 @@ fn handle_client(client: SOCKET, rt: &JukeboxRuntime) {
                 let cnt = new_db.songs.len();
                 if let Ok(mut guard) = rt.shared.lock() {
                     guard.db = new_db;
+                    guard.asset_cache.remove("logo-current");
                 }
                 let resp = format!("{{\"ok\":true,\"count\":{}}}", cnt);
                 send_json(client, 200, &resp);

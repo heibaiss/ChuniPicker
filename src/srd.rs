@@ -1,8 +1,9 @@
+use crate::dds::{find_texture_dir, resolve_bg_dds_path};
 use crate::music_db::push_json_str;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 enum VtbfVal {
@@ -352,25 +353,85 @@ fn push_rgba(out: &mut String, c: [u8; 4]) {
     let _ = write!(out, "[{},{},{},{}]", c[0], c[1], c[2], c[3]);
 }
 
-/// Parses SEGA's CHUNITHM MATE Surfride scene (`CHU_UI_Common_BK_00_v11.srd`) directly from the
-/// local game directory and returns Layer 0 (`L_Background_Default`) + `A_loop` as compact JSON.
-pub fn load_bg_scene_json(game_dir: &Path) -> Option<Vec<u8>> {
-    let mut path = game_dir
-        .join("..")
-        .join("data")
-        .join("surfboard")
-        .join("common")
-        .join("commonBackGround")
-        .join("CHU_UI_Common_BK_00_v11.srd");
-    if !path.is_file() {
-        path = game_dir
+pub struct BgSceneData {
+    pub json: Vec<u8>,
+    pub dds_allowlist: HashMap<String, PathBuf>,
+}
+
+pub fn is_safe_dds_stem(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 96
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn parse_bg_srd_version(filename: &str) -> Option<(u32, u32)> {
+    let lower = filename.to_ascii_lowercase();
+    if lower == "chu_ui_common_bk_00.srd" {
+        return Some((0, 0));
+    }
+    let stem = lower.strip_prefix("chu_ui_common_bk_00_v")?;
+    let digits = stem.strip_suffix(".srd")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let ver = digits.parse::<u32>().ok()?;
+    Some((1, ver))
+}
+
+pub fn find_best_bg_srd(game_dir: &Path) -> Option<PathBuf> {
+    let dirs = [
+        game_dir
+            .join("..")
             .join("data")
             .join("surfboard")
             .join("common")
-            .join("commonBackGround")
-            .join("CHU_UI_Common_BK_00_v11.srd");
+            .join("commonBackGround"),
+        game_dir
+            .join("data")
+            .join("surfboard")
+            .join("common")
+            .join("commonBackGround"),
+    ];
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut best: Option<((u32, u32), PathBuf)> = None;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some(score) = parse_bg_srd_version(fname) else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|(bscore, _)| score > *bscore) {
+                best = Some((score, p));
+            }
+        }
+        if let Some((_, p)) = best {
+            return Some(p);
+        }
     }
+    None
+}
 
+/// Parses SEGA's CHUNITHM Surfride background scene (`CHU_UI_Common_BK_00_v*.srd`) directly from
+/// the local game directory and returns Layer 0 (`L_Background_Default`) + `A_loop` as compact JSON
+/// alongside a strict DDS allowlist derived from the scene's `TEX ` entries.
+pub fn load_bg_scene(game_dir: &Path) -> Option<BgSceneData> {
+    let path = find_best_bg_srd(game_dir)?;
+    let tex_dir = find_texture_dir(game_dir);
+
+    let meta = fs::metadata(&path).ok()?;
+    if meta.len() < 16 || meta.len() > 16 * 1024 * 1024 {
+        return None;
+    }
     let data = fs::read(&path).ok()?;
     if data.len() < 16 || &data[0..4] != b"VTBF" {
         return None;
@@ -461,6 +522,7 @@ pub fn load_bg_scene_json(game_dir: &Path) -> Option<Vec<u8>> {
 
     let mut tex_remap: HashMap<usize, usize> = HashMap::new();
     let mut out_textures: Vec<TextureInfo> = Vec::new();
+    let mut dds_allowlist: HashMap<String, PathBuf> = HashMap::new();
     let mut map_tex = |raw_tid: usize| -> i32 {
         if let Some(&mapped) = tex_remap.get(&raw_tid) {
             return mapped as i32;
@@ -468,12 +530,27 @@ pub fn load_bg_scene_json(game_dir: &Path) -> Option<Vec<u8>> {
         let Some((name, w, h, crops)) = all_textures.get(raw_tid) else {
             return -1;
         };
-        let Some(key) = map_texture_key(name) else {
+        let resolved = if let Some(legacy_key) = map_texture_key(name) {
+            resolve_bg_dds_path(game_dir, legacy_key).map(|p| (legacy_key.to_owned(), p))
+        } else if is_safe_dds_stem(name) {
+            tex_dir.as_ref().and_then(|td| {
+                let p = td.join(format!("{name}.dds"));
+                if p.is_file() {
+                    Some((name.clone(), p))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        let Some((key, dds_path)) = resolved else {
             return -1;
         };
+        dds_allowlist.insert(key.clone(), dds_path);
         let idx = out_textures.len();
         out_textures.push(TextureInfo {
-            key: key.to_owned(),
+            key,
             w: *w,
             h: *h,
             crops: crops.clone(),
@@ -881,5 +958,50 @@ pub fn load_bg_scene_json(game_dir: &Path) -> Option<Vec<u8>> {
     }
     out.push_str("]}");
 
-    Some(out.into_bytes())
+    Some(BgSceneData {
+        json: out.into_bytes(),
+        dds_allowlist,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dds_stem_sanitizer_rejects_traversal_and_special_chars() {
+        assert!(is_safe_dds_stem("CHU_UI_Common_BK_00_x_verse_x"));
+        assert!(is_safe_dds_stem("bg-mate"));
+        assert!(!is_safe_dds_stem(""));
+        assert!(!is_safe_dds_stem("../secret"));
+        assert!(!is_safe_dds_stem("a/b"));
+        assert!(!is_safe_dds_stem("a\\b"));
+        assert!(!is_safe_dds_stem("a.dds"));
+        assert!(!is_safe_dds_stem("a b"));
+    }
+
+    #[test]
+    fn find_best_bg_srd_picks_highest_version() {
+        let tmp = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test_tmp_srd_pick");
+        let _ = fs::remove_dir_all(&tmp);
+        let bg_dir = tmp
+            .join("data")
+            .join("surfboard")
+            .join("common")
+            .join("commonBackGround");
+        fs::create_dir_all(&bg_dir).unwrap();
+        fs::write(bg_dir.join("CHU_UI_Common_BK_00.srd"), b"0").unwrap();
+        fs::write(bg_dir.join("CHU_UI_Common_BK_00_v9.srd"), b"9").unwrap();
+        fs::write(bg_dir.join("CHU_UI_Common_BK_00_v11.srd"), b"11").unwrap();
+        fs::write(bg_dir.join("CHU_UI_Common_BK_00_v12.srd"), b"12").unwrap();
+
+        let picked = find_best_bg_srd(&tmp).unwrap();
+        assert_eq!(
+            picked.file_name().and_then(|s| s.to_str()),
+            Some("CHU_UI_Common_BK_00_v12.srd")
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

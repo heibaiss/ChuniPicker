@@ -43,6 +43,7 @@ pub struct SharedData {
     pub history: VecDeque<HistoryItem>,
     pub asset_cache: HashMap<String, Arc<Vec<u8>>>,
     pub bg_scene_json: Option<Arc<Vec<u8>>>,
+    pub bg_dds_allowlist: HashMap<String, PathBuf>,
 }
 
 pub struct JukeboxRuntime {
@@ -109,6 +110,7 @@ pub fn init_runtime(cfg: Config) -> &'static JukeboxRuntime {
                 history: VecDeque::with_capacity(MAX_HISTORY_ITEMS),
                 asset_cache: HashMap::new(),
                 bg_scene_json: None,
+                bg_dds_allowlist: HashMap::new(),
             }),
         }
     })

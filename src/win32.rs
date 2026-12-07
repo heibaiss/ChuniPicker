@@ -26,7 +26,14 @@ pub const OPEN_EXISTING: DWORD = 3;
 pub const FILE_TYPE_DISK: DWORD = 1;
 pub const FILE_TYPE_PIPE: DWORD = 3;
 
+pub const MEM_COMMIT: DWORD = 0x1000;
+pub const PAGE_READONLY: DWORD = 0x02;
 pub const PAGE_READWRITE: DWORD = 0x04;
+pub const PAGE_WRITECOPY: DWORD = 0x08;
+pub const PAGE_EXECUTE_READ: DWORD = 0x20;
+pub const PAGE_EXECUTE_READWRITE: DWORD = 0x40;
+pub const PAGE_EXECUTE_WRITECOPY: DWORD = 0x80;
+pub const PAGE_GUARD: DWORD = 0x100;
 pub const GET_MODULE_HANDLE_EX_FLAG_PIN: DWORD = 0x0000_0001;
 pub const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: DWORD = 0x0000_0004;
 pub const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
@@ -49,6 +56,8 @@ pub const SIO_ADDRESS_LIST_QUERY: DWORD = 0x4800_0016;
 
 pub const IMAGE_DOS_SIGNATURE: WORD = 0x5A4D;
 pub const IMAGE_NT_SIGNATURE: DWORD = 0x0000_4550;
+pub const IMAGE_FILE_MACHINE_I386: WORD = 0x014c;
+pub const IMAGE_NT_OPTIONAL_HDR32_MAGIC: WORD = 0x010b;
 
 #[repr(C)]
 pub struct SYSTEMTIME {
@@ -107,6 +116,7 @@ pub struct TIMEVAL {
 }
 
 #[repr(C)]
+#[derive(Copy, Clone)]
 pub struct IMAGE_DOS_HEADER {
     pub e_magic: WORD,
     pub _pad: [WORD; 29],
@@ -114,6 +124,7 @@ pub struct IMAGE_DOS_HEADER {
 }
 
 #[repr(C)]
+#[derive(Copy, Clone)]
 pub struct IMAGE_FILE_HEADER {
     pub Machine: WORD,
     pub NumberOfSections: WORD,
@@ -125,6 +136,7 @@ pub struct IMAGE_FILE_HEADER {
 }
 
 #[repr(C)]
+#[derive(Copy, Clone)]
 pub struct IMAGE_OPTIONAL_HEADER32 {
     pub Magic: WORD,
     pub MajorLinkerVersion: BYTE,
@@ -144,10 +156,35 @@ pub struct IMAGE_OPTIONAL_HEADER32 {
 }
 
 #[repr(C)]
+#[derive(Copy, Clone)]
 pub struct IMAGE_NT_HEADERS32 {
     pub Signature: DWORD,
     pub FileHeader: IMAGE_FILE_HEADER,
     pub OptionalHeader: IMAGE_OPTIONAL_HEADER32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct IMAGE_SECTION_HEADER {
+    pub Name: [u8; 8],
+    pub VirtualSize: DWORD,
+    pub VirtualAddress: DWORD,
+    pub SizeOfRawData: DWORD,
+    pub PointerToRawData: DWORD,
+    pub _pad: [DWORD; 3],
+    pub Characteristics: DWORD,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct MEMORY_BASIC_INFORMATION {
+    pub BaseAddress: *mut c_void,
+    pub AllocationBase: *mut c_void,
+    pub AllocationProtect: DWORD,
+    pub RegionSize: usize,
+    pub State: DWORD,
+    pub Protect: DWORD,
+    pub Type: DWORD,
 }
 
 #[link(name = "kernel32")]
@@ -209,6 +246,11 @@ extern "system" {
         flNewProtect: DWORD,
         lpflOldProtect: *mut DWORD,
     ) -> BOOL;
+    pub fn VirtualQuery(
+        lpAddress: *const c_void,
+        lpBuffer: *mut MEMORY_BASIC_INFORMATION,
+        dwLength: usize,
+    ) -> usize;
     pub fn FlushInstructionCache(
         hProcess: HANDLE,
         lpBaseAddress: *const c_void,

@@ -1,5 +1,5 @@
 use crate::png::{encode_bmp24_resized_150, encode_rgba, try_vec_zeroed};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -186,6 +186,15 @@ pub fn decode_dds_region_rgba(
 ) -> Option<(u32, u32, Vec<u8>)> {
     let mut f = File::open(path).ok()?;
     let info = parse_dds_header(&mut f)?;
+    decode_dds_region_rgba_from_file(&mut f, &info, crop, downscale2x)
+}
+
+fn decode_dds_region_rgba_from_file(
+    f: &mut File,
+    info: &DdsHeader,
+    crop: Option<(u32, u32, u32, u32)>,
+    downscale2x: bool,
+) -> Option<(u32, u32, Vec<u8>)> {
 
     let (rx0, ry0, rw, rh) = match crop {
         Some((x, y, cw, ch)) => {
@@ -359,8 +368,62 @@ pub fn decode_dds_region_rgba(
 }
 
 pub fn decode_jacket_bmp150(path: &Path) -> Option<Vec<u8>> {
-    let (w, h, rgba) = decode_dds_region_rgba(path, None, false)?;
+    let mut f = File::open(path).ok()?;
+    let info = parse_dds_header(&mut f)?;
+    let downscale2x = info.w > 512 || info.h > 512;
+    let (w, h, rgba) = decode_dds_region_rgba_from_file(&mut f, &info, None, downscale2x)?;
     encode_bmp24_resized_150(w, h, &rgba)
+}
+
+pub fn find_texture_dir(game_dir: &Path) -> Option<PathBuf> {
+    let p1 = game_dir.join("..").join("data").join("surfboard").join("texture");
+    if p1.is_dir() {
+        return Some(p1);
+    }
+    let p2 = game_dir.join("data").join("surfboard").join("texture");
+    if p2.is_dir() {
+        return Some(p2);
+    }
+    None
+}
+
+fn find_versions_atlas_path(tex_dir: &Path) -> Option<PathBuf> {
+    let preferred = tex_dir.join("CHU_UI_Common_Select_genre_00_v10.dds");
+    if preferred.is_file() {
+        return Some(preferred);
+    }
+    if let Ok(entries) = fs::read_dir(tex_dir) {
+        let mut best: Option<(u32, PathBuf)> = None;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let lower = fname.to_ascii_lowercase();
+            if let Some(rest) = lower.strip_prefix("chu_ui_common_select_genre_00_v") {
+                if let Some(digits) = rest.strip_suffix(".dds") {
+                    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                        if let Ok(ver) = digits.parse::<u32>() {
+                            if best.as_ref().is_none_or(|(bver, _)| ver > *bver) {
+                                best = Some((ver, p));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, p)) = best {
+            return Some(p);
+        }
+    }
+    let xvx_fallback = tex_dir.join("CHU_UI_Select_genre_version_00.dds");
+    if xvx_fallback.is_file() {
+        return Some(xvx_fallback);
+    }
+    None
 }
 
 pub fn resolve_bg_dds_path(game_dir: &Path, key: &str) -> Option<PathBuf> {
@@ -374,38 +437,54 @@ pub fn resolve_bg_dds_path(game_dir: &Path, key: &str) -> Option<PathBuf> {
         "bg-looptext" => "CHU_UI_Common_BK_03_Mate_a_looptext.dds",
         _ => return None,
     };
-    let p1 = game_dir.join("..").join("data").join("surfboard").join("texture").join(filename);
-    if p1.is_file() {
-        return Some(p1);
+    let p = find_texture_dir(game_dir)?.join(filename);
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
     }
-    let p2 = game_dir.join("data").join("surfboard").join("texture").join(filename);
-    if p2.is_file() {
-        return Some(p2);
+}
+
+pub fn load_version_logo_png(game_dir: &Path, ver_id: i32) -> Option<Vec<u8>> {
+    if !(0..22).contains(&ver_id) {
+        return None;
     }
-    None
+    let tex_dir = find_texture_dir(game_dir)?;
+    let path = find_versions_atlas_path(&tex_dir)?;
+    const VER_COLS_X: [u32; 4] = [5, 210, 409, 615];
+    const VER_ROWS_Y: [u32; 6] = [12, 168, 322, 482, 654, 812];
+    let crop = if ver_id == 21 {
+        (614, 488, 204, 140)
+    } else {
+        let col = (ver_id as usize) / 6;
+        let row = (ver_id as usize) % 6;
+        (VER_COLS_X[col], VER_ROWS_Y[row], 202, 146)
+    };
+    let (w, h, rgba) = decode_dds_region_rgba(&path, Some(crop), false)?;
+    encode_rgba(w, h, &rgba)
 }
 
 pub fn load_ui_asset_png(game_dir: &Path, key: &str) -> Option<Vec<u8>> {
-    let (filename, crop, downscale2x) = match key {
-        "bg-stripe" => ("CHU_UI_Common_pattern_00.dds", None, false),
-        "logo-mate" => ("CHU_UI_Common_Select_genre_00_v10.dds", Some((614, 488, 204, 140)), false),
-        "versions" => ("CHU_UI_Common_Select_genre_00_v10.dds", None, true),
-        "diff-ribbons" => ("CHU_UI_Category_00.dds", None, false),
-        "frame-gold" => ("CHU_UI_select_genre_00.dds", Some((2, 162, 318, 74)), false),
-        "frame-blue" => ("CHU_UI_select_genre_00.dds", Some((2, 85, 318, 68)), false),
-        "card-basic" => ("CHU_UI_Common_select_box_00.dds", Some((7, 5, 427, 412)), true),
-        "card-adv" => ("CHU_UI_Common_select_box_00.dds", Some((449, 5, 427, 412)), true),
-        "card-exp" => ("CHU_UI_Common_select_box_00.dds", Some((890, 5, 428, 412)), true),
-        "card-mas" => ("CHU_UI_Common_select_box_00.dds", Some((1330, 5, 430, 412)), true),
-        "card-ult" => ("CHU_UI_Common_select_box_00.dds", Some((7, 593, 427, 412)), true),
-        "card-we" => ("CHU_UI_Common_select_box_00.dds", Some((449, 593, 427, 412)), true),
-        _ => return None,
+    let tex_dir = find_texture_dir(game_dir)?;
+    let (path, crop, downscale2x) = if key == "versions" {
+        (find_versions_atlas_path(&tex_dir)?, None, true)
+    } else {
+        let (filename, crop, downscale2x) = match key {
+            "bg-stripe" => ("CHU_UI_Common_pattern_00.dds", None, false),
+            "logo-mate" => ("CHU_UI_Common_Select_genre_00_v10.dds", Some((614, 488, 204, 140)), false),
+            "diff-ribbons" => ("CHU_UI_Category_00.dds", None, false),
+            "frame-gold" => ("CHU_UI_select_genre_00.dds", Some((2, 162, 318, 74)), false),
+            "frame-blue" => ("CHU_UI_select_genre_00.dds", Some((2, 85, 318, 68)), false),
+            "card-basic" => ("CHU_UI_Common_select_box_00.dds", Some((7, 5, 427, 412)), true),
+            "card-adv" => ("CHU_UI_Common_select_box_00.dds", Some((449, 5, 427, 412)), true),
+            "card-exp" => ("CHU_UI_Common_select_box_00.dds", Some((890, 5, 428, 412)), true),
+            "card-mas" => ("CHU_UI_Common_select_box_00.dds", Some((1330, 5, 430, 412)), true),
+            "card-ult" => ("CHU_UI_Common_select_box_00.dds", Some((7, 593, 427, 412)), true),
+            "card-we" => ("CHU_UI_Common_select_box_00.dds", Some((449, 593, 427, 412)), true),
+            _ => return None,
+        };
+        (tex_dir.join(filename), crop, downscale2x)
     };
-
-    let mut path = game_dir.join("..").join("data").join("surfboard").join("texture").join(filename);
-    if !path.is_file() {
-        path = game_dir.join("data").join("surfboard").join("texture").join(filename);
-    }
     let (w, h, rgba) = decode_dds_region_rgba(&path, crop, downscale2x)?;
     encode_rgba(w, h, &rgba)
 }
