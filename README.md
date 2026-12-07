@@ -60,7 +60,7 @@ build.bat "..\..\bin\ChuniPicker.dll"
 ## 更新日志
 
 <details>
-<summary>查看更新日志（最新：v0.5.0）</summary>
+<summary>更新日志</summary>
 
 ### v0.5.0
 - **支持更多游戏版本**：启动时自动识别并适配主程序。
